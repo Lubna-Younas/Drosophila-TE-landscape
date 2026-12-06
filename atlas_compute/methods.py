@@ -78,34 +78,51 @@ def embedding(matrix, assay, dimensions, neighbors, min_dist, seed):
                 n_jobs=1, init="random").fit_transform(reduced)
 
 
-def hicexplorer_region(path, chrom, lo, hi):
-    """Read a region of the stored HiCExplorer CSR matrix, including Blosc-compressed arrays."""
+def _hic_bins(names, starts, ends, region):
+    chrom, lo, hi = region
+    idx = np.flatnonzero((names == chrom) & (ends > lo) & (starts < hi))
+    if lo < 0 or hi <= lo or not len(idx) or len(idx) > 500:
+        raise ValueError("Choose 1–500 stored bins on each axis.")
+    if np.any(np.diff(idx) != 1):
+        raise ValueError("The region spans non-contiguous bin indices.")
+    return idx
+
+
+def _csr_region(matrix, rows, cols, shape):
+    ptr = matrix.indptr[int(rows[0]):int(rows[-1])+2].astype(np.int64)
+    first, last = int(ptr[0]), int(ptr[-1])
+    if last-first > 12000000:
+        raise ValueError("Select a smaller interval.")
+    slab = sparse.csr_matrix((matrix.data[first:last], matrix.indices[first:last], ptr-first),
+                             shape=(len(rows), shape[1]))
+    return slab[:,int(cols[0]):int(cols[-1])+1].toarray().astype(float)
+
+
+def hicexplorer_block(path, region_x, region_y):
+    """Return horizontal and vertical bin centres (kb), then contacts indexed [y, x]."""
     import tables
     with tables.open_file(path) as h5:
         intervals = h5.root.intervals
         names = np.asarray(intervals.chr_list[:]).astype(str)
         starts, ends = intervals.start_list[:], intervals.end_list[:]
-        idx = np.flatnonzero((names == chrom) & (ends > lo) & (starts < hi))
-        if not len(idx) or len(idx) > 500:
-            raise ValueError("Select an interval spanning 1–500 stored bins on a named contig.")
-        if np.any(np.diff(idx) != 1):
-            raise ValueError("The region spans non-contiguous bin indices.")
-        start, stop = int(idx[0]), int(idx[-1])+1
+        x = _hic_bins(names, starts, ends, region_x)
+        y = _hic_bins(names, starts, ends, region_y)
         matrix = h5.root.matrix
         shape = tuple(matrix.shape[:])
-        if shape != (len(names),len(names)):
+        if shape != (len(names), len(names)):
             raise ValueError("Stored bin and matrix dimensions disagree.")
-        ptr = matrix.indptr[start:stop+1].astype(np.int64)
-        first,last = int(ptr[0]),int(ptr[-1])
-        if last-first > 12000000:
-            raise ValueError("Use a smaller interval.")
-        region = sparse.csr_matrix((matrix.data[first:last],matrix.indices[first:last],ptr-first),
-                                   shape=(len(idx),len(names)))[:,start:stop].toarray().astype(float)
-        upper,lower = np.triu(region,1),np.tril(region,-1)
-        if not np.any(lower):region += upper.T
-        elif not np.any(upper):region += lower.T
-        if hasattr(h5.root,"nan_bins"):
-            masked = np.isin(idx,h5.root.nan_bins[:])
-            region[masked,:]=np.nan
-            region[:,masked]=np.nan
-        return (starts[idx]+ends[idx])/2000, region
+        block = _csr_region(matrix, y, x, shape)
+        reverse = block.T if np.array_equal(x, y) else _csr_region(matrix, x, y, shape).T
+        block = np.where(block == 0, reverse, block)
+        if hasattr(h5.root, "nan_bins"):
+            masked = np.asarray(h5.root.nan_bins[:]).ravel()
+            block[np.isin(y, masked), :] = np.nan
+            block[:, np.isin(x, masked)] = np.nan
+        centres = (starts + ends) / 2000
+        return centres[x], centres[y], block
+
+
+def hicexplorer_region(path, chrom, lo, hi):
+    region = (chrom, lo, hi)
+    x, _, block = hicexplorer_block(path, region, region)
+    return x, block

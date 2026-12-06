@@ -1,7 +1,6 @@
 """Browser-accessible processing for bounded, user-selected genomic datasets."""
 import gzip
 import io
-import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -10,7 +9,7 @@ import pandas as pd
 import streamlit as st
 from scipy import sparse
 from scipy.io import mmread
-from methods import normalize_counts, contrast, embedding, hicexplorer_region
+from methods import normalize_counts, contrast, embedding, hicexplorer_block
 
 st.set_page_config(page_title="Drosophila TE Atlas · Processing", layout="wide")
 st.title("Atlas processing")
@@ -36,11 +35,28 @@ def result(df, method):
     st.download_button("Download methods", method+"\n", file_name="atlas_methods.txt", on_click="ignore")
 
 
-def interval(text):
-    m = re.fullmatch(r"([^:\s]+):(\d+)-(\d+)", text.replace(",", ""))
-    if not m or int(m[2]) >= int(m[3]):
-        raise ValueError("Enter chromosome:start-end in zero-based half-open coordinates.")
-    return m[1], int(m[2]), int(m[3])
+def uploaded_path(upload, slot):
+    """Reuse an uploaded native file within the current session."""
+    key = "native_file_" + slot
+    saved = st.session_state.get(key)
+    if saved is None or saved[0] != upload.file_id:
+        folder = tempfile.TemporaryDirectory()
+        path = save(upload, folder.name, "matrix")
+        st.session_state[key] = (upload.file_id, folder, path)
+    return st.session_state[key][2]
+
+
+def select_region(label, lengths, key):
+    names = list(lengths)
+    preferred = next((name for name in ("chr2L", "2L", "chrX", "X") if name in lengths), names[0])
+    chrom = st.selectbox(label + " chromosome", names, index=names.index(preferred), key=key+"_chrom")
+    lim = int(lengths[chrom])
+    a, b = st.columns(2)
+    lo = a.number_input(label + " start (bp)", 0, lim-1, 0, key=f"{key}_{chrom}_lo")
+    hi = b.number_input(label + " end (bp)", 1, lim, min(500000,lim), key=f"{key}_{chrom}_hi")
+    if hi <= lo:
+        raise ValueError("Each end coordinate must exceed its start.")
+    return chrom, int(lo), int(hi)
 
 
 try:
@@ -48,55 +64,93 @@ try:
         import pyBigWig
         tracks = st.file_uploader("ATAC, ChIP or RNA bigWig tracks", type=["bw","bigwig"], accept_multiple_files=True)
         assembly = st.text_input("Shared assembly", "dm6")
-        region = st.text_input("Region", "chr2L:0-500000")
         unit = st.text_input("Shared signal unit", "CPM")
         bins = st.number_input("Requested bins", 4, 1500, 100)
-        statistic = st.selectbox("Per-bin signal", ["mean","max","min","coverage"])
-        if st.button("Extract signals"):
-            chrom, lo, hi = interval(region)
-            if not tracks or not assembly.strip() or not unit.strip():
-                raise ValueError("Select tracks and identify their assembly and signal units.")
+        statistic = st.selectbox("Per-bin signal", ["mean", "max", "min", "coverage"])
+        if tracks:
             if len({t.name for t in tracks}) != len(tracks):
-                raise ValueError("Track names must be distinct.")
-            edges = np.linspace(lo,hi,min(bins,hi-lo)+1,dtype=int)
-            records=[]
-            with tempfile.TemporaryDirectory() as folder:
-                for i,t in enumerate(tracks):
-                    with pyBigWig.open(save(t,folder,str(i)+".bw")) as bw:
-                        if chrom not in bw.chroms() or hi > bw.chroms(chrom):
-                            raise ValueError(f"{t.name} lacks the requested contig or interval.")
-                        for a,b in zip(edges,edges[1:]):
-                            val=bw.stats(chrom,int(a),int(b),type=statistic,exact=True)[0]
-                            records.append(((a+b)/2000,val,t.name,"covered fraction" if statistic=="coverage" else unit,assembly+"|"+chrom+"|midpoint_kb"))
-            result(pd.DataFrame(records,columns=["midpoint_kb","signal","track","unit","coordinate_system"]),
-                   f"Exact per-bin {statistic}; {assembly}, {region}; {len(edges)-1} bins. Missing coverage remains blank. Track units are user-declared.")
+                raise ValueError("Track filenames must be distinct.")
+            inputs = []
+            lengths = None
+            for i, t in enumerate(tracks):
+                path = uploaded_path(t, f"signal_{i}")
+                with pyBigWig.open(path) as bw:
+                    contigs = bw.chroms()
+                lengths = contigs if lengths is None else {
+                    chrom: min(n, contigs[chrom]) for chrom, n in lengths.items() if chrom in contigs
+                }
+                with st.expander(t.name):
+                    sample = st.text_input("Sample / library", Path(t.name).stem, key=f"sample_{t.file_id}")
+                    tissue = st.text_input("Sample type / tissue", key=f"tissue_{t.file_id}")
+                    stage = st.text_input("Developmental stage", key=f"stage_{t.file_id}")
+                inputs.append((path, t.name, sample, tissue, stage))
+            if not lengths:
+                raise ValueError("The selected tracks have no shared chromosome names.")
+            chrom, lo, hi = select_region("Signal", lengths, "signal_region")
+            if st.button("Extract signals"):
+                if not assembly.strip() or not unit.strip():
+                    raise ValueError("Identify the shared assembly and signal units.")
+                edges = np.linspace(lo, hi, min(bins, hi-lo)+1, dtype=int)
+                records = []
+                for path, name, sample, tissue, stage in inputs:
+                    with pyBigWig.open(path) as bw:
+                        for a, b in zip(edges, edges[1:]):
+                            val = bw.stats(chrom, int(a), int(b), type=statistic, exact=True)[0]
+                            records.append(((a+b)/2000, val, name, "covered fraction" if statistic == "coverage" else unit,
+                                            assembly+"|"+chrom+"|midpoint_kb", chrom, sample, tissue, stage))
+                frame = pd.DataFrame(records, columns=["midpoint_kb", "signal", "track", "unit", "coordinate_system",
+                                                       "chromosome", "sample_id", "sample_type", "stage"])
+                result(frame, f"Exact per-bin {statistic} across {assembly} {chrom}:{lo}-{hi} in {len(edges)-1} bins. "
+                              "Missing coverage remains blank. Track units are user-declared.")
+        else:
+            st.info("Upload tracks to choose a shared chromosome and label each sample.")
     elif mode == "Hi-C contacts":
         import cooler
         f=st.file_uploader("Contact matrix (.cool, .mcool or HiCExplorer .h5)",type=["cool","mcool","h5"])
-        res=st.number_input("Resolution in bp for multiresolution files",100,5000000,10000)
-        region=st.text_input("Region","chr2L:0-500000")
-        native_h5=f is not None and f.name.lower().endswith(".h5")
-        balanced=st.checkbox("Use stored Cooler balancing weights",value=not native_h5,disabled=native_h5)
-        if st.button("Extract contacts"):
-            chrom,a,b=interval(region)
-            with tempfile.TemporaryDirectory() as folder:
-                p=save(f,folder,"matrix")
+        if f is None:
+            st.info("Upload a matrix to choose the chromosome and interval on each axis.")
+        else:
+            native_h5=f.name.lower().endswith(".h5")
+            path=uploaded_path(f,"contacts")
+            if native_h5:
+                import tables
+                with tables.open_file(path) as h5:
+                    bins=h5.root.intervals
+                    names=np.asarray(bins.chr_list[:]).astype(str)
+                    lengths=pd.Series(bins.end_list[:],index=names).groupby(level=0,sort=False).max().to_dict()
+                units="stored HiCExplorer values, source normalization preserved"
+            else:
+                uri=path
+                if f.name.lower().endswith(".mcool"):
+                    levels=cooler.fileops.list_coolers(path)
+                    group=st.selectbox("Stored resolution",levels)
+                    uri=path+"::"+group
+                c=cooler.Cooler(uri)
+                lengths=c.chromsizes.to_dict()
+                has_weights="weight" in c.bins().columns
+                balanced=st.checkbox("Use stored balancing weights",value=has_weights,disabled=not has_weights)
+                units=f"bin size {c.binsize} bp, "+("stored weight balancing" if balanced else "raw binned counts")
+            sample_id=st.text_input("Sample / library",Path(f.name).stem)
+            sample_type=st.text_input("Sample type / tissue (if known)")
+            stage=st.text_input("Developmental stage (if known)")
+            horizontal,vertical=st.columns(2)
+            with horizontal:rx=select_region("X axis",lengths,"contact_x")
+            with vertical:ry=select_region("Y axis",lengths,"contact_y")
+            if st.button("Extract contacts"):
                 if native_h5:
-                    labels,mat=hicexplorer_region(p,chrom,a,b)
-                    units="stored HiCExplorer values, source normalization preserved"
+                    x,y,mat=hicexplorer_block(path,rx,ry)
                 else:
-                    c=cooler.Cooler(p+(f"::/resolutions/{res}" if f.name.lower().endswith(".mcool") else ""))
-                    start,stop=c.extent((chrom,a,b))
-                    if stop-start>500:
-                        raise ValueError("Select a region with at most 500 bins.")
-                    if balanced and "weight" not in c.bins().columns:
-                        raise ValueError("This resolution has no stored weight column. Select raw counts.")
-                    mat=c.matrix(balance=balanced).fetch((chrom,a,b))
-                    bins=c.bins()[start:stop]
-                    labels=((bins.start+bins.end)/2000).to_numpy()
-                    units=f"bin size {c.binsize} bp, "+("stored weight balancing" if balanced else "raw binned counts")
-                frame=pd.DataFrame({"bin_x_kb":np.tile(labels,len(labels)), "bin_y_kb":np.repeat(labels,len(labels)), "contact":mat.ravel()})
-            result(frame,f"{f.name} · {region} · {units}")
+                    def axis_centres(region):
+                        lo,hi=c.extent(region)
+                        if not 1<=hi-lo<=500:raise ValueError("Select 1–500 bins per axis.")
+                        bins=c.bins()[lo:hi]
+                        return ((bins.start+bins.end)/2000).to_numpy()
+                    x,y=axis_centres(rx),axis_centres(ry)
+                    mat=c.matrix(balance=balanced).fetch(ry,rx)
+                frame=pd.DataFrame({"chrom_x":rx[0],"chrom_y":ry[0],"bin_x_kb":np.tile(x,len(y)),
+                                    "bin_y_kb":np.repeat(y,len(x)),"contact":mat.ravel(),"sample_id":sample_id,
+                                    "sample_type":sample_type,"stage":stage})
+                result(frame,f"{f.name} · X {rx} · Y {ry} · {units}")
     elif mode == "Single cells":
         import anndata as ad
         f=st.file_uploader("AnnData (.h5ad) or feature × cell Matrix Market (.mtx/.mtx.gz)",type=["h5ad","mtx","gz"])
