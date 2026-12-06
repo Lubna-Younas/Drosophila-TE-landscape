@@ -18,7 +18,7 @@ def main():
     examples = json.loads((directory / "examples.json").read_text())
     inventory = json.loads((directory / "inventory.json").read_text())
     assert len({s["id"] for s in studies}) == len(studies)
-    assert len({s["assay"] for s in examples}) == 6
+    assert {"ChIP-seq","ATAC-seq","scATAC-seq","scRNA-seq","Hi-C","Bulk RNA-seq","TE annotation"} == {s["assay"] for s in examples}
     for example in examples:
         with (directory / (example["key"] + ".tsv")).open() as fp:
             r = next(csv.DictReader(fp, delimiter="\t"))

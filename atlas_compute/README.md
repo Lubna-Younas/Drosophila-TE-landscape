@@ -1,6 +1,6 @@
 # Atlas processing and figure methods
 
-The [public studio](https://lubna-younas.github.io/Drosophila-TE-landscape/) opens without an account. It includes a study catalogue, archive sample and run search, six assay views, and downloadable source tables. Date and coverage appear under **Data catalogue → VSC5 inventory snapshot**. File counts include historical attempts. Archive accessions, study memberships, distinct biological samples and successful analyses are different quantities.
+The [public studio](https://lubna-younas.github.io/Drosophila-TE-landscape/) opens without an account. It includes a study catalogue, archive sample and run search, six assay views, chromosome-level TE reference annotations, and downloadable source tables. Date and coverage appear under **Data catalogue → VSC5 inventory snapshot**. File counts include historical attempts. Archive accessions, study memberships, distinct biological samples and successful analyses are different quantities.
 
 ## Prepare a table from a native file
 
@@ -30,7 +30,7 @@ The processing interface accepts Streamlit's default upload size of 200 MB per f
 
 Load a built-in example or import a UTF-8 TSV or CSV with unique headers. Heatmaps require one value per X–Y pair. Dot area can encode annotated genomic copy count when the input includes that measurement. Scatter and line plots can use a separate group or cluster column. Unmeasured entries should be blank. A numeric zero denotes a measured zero.
 
-Use **Encoding & statistics** for log transforms, a within-table Z-score, or CPM with a full-library denominator. If a column supplies raw P values, the studio adjusts all finite tests in the loaded table before drawing stars at 0.05, 0.01 and 0.001. Import the original hypothesis family before applying a correction. Choose **Plotted values** to download transformed measurements, adjusted P values and stars.
+Use **Filter observations** to retain one stage, tissue, class or other column value. Corrections and transformations retain the original table as their reference. Use **Encoding & statistics** for log transforms, a within-table Z-score, or CPM with a full-library denominator. If a column supplies raw P values, the studio adjusts all finite tests in the loaded table before drawing stars at 0.05, 0.01 and 0.001. Import the original hypothesis family before applying a correction. Choose **Plotted values** to download transformed measurements, adjusted P values and stars.
 
 To overlay regional signals, choose a line plot in original units and add up to three sorted tables. Each overlay includes the selected X column, `signal`, `unit` and `coordinate_system`. For the H3K27me3 example the identifier is `dm6|chr2L|midpoint_kb`. An imported base track uses the same identifier on every row. Each track keeps its own scale. Independent cell embeddings need a validated integration before sharing an axis.
 

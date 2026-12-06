@@ -2,6 +2,7 @@
 const $=id=>document.getElementById(id);
 const assays=['Hi-C','ATAC-seq','ChIP-seq','Bulk RNA-seq','scRNA-seq','scATAC-seq'];
 const palettes={Viridis:[[0,'#440154'],[.25,'#3b528b'],[.5,'#21918c'],[.75,'#5ec962'],[1,'#fde725']],Cividis:[[0,'#00224e'],[.25,'#434e6c'],[.5,'#7d7c78'],[.75,'#bcae6c'],[1,'#fee838']],Magma:[[0,'#000004'],[.25,'#51127c'],[.5,'#b73779'],[.75,'#fc8961'],[1,'#fcfdbf']],Blues:[[0,'#f7fbff'],[.5,'#6baed6'],[1,'#08306b']],RdBu:[[0,'#2166ac'],[.5,'#f7f7f7'],[1,'#b2182b']]};
+const unitsByColumn={percent_of_chromosome:'Chromosome covered (%)',percent_of_TE_bases:'Share of TE bases (%)',class_bp:'Class-covered bp',span_bp:'Chromosome span (bp)'};
 const inks=['#216c68','#688839','#75639d','#b15e44','#396c97','#ab7752'];
 const S={examples:[],catalogue:[],rows:[],cols:[],overlay:null,current:null,seq:0};
 const control=(id,label,options)=>'<label>'+label+'<select id="'+id+'">'+options.map(x=>'<option>'+x+'</option>').join('')+'</select></label>';
@@ -9,12 +10,12 @@ const inp=(id,label,value,type='text',extra='')=>'<label>'+label+'<input id="'+i
 const choice=(id,label)=>control(id,label,[]);
 $('control-body').innerHTML=control('kind','Plot',['heatmap','scatter','line','bar','dot'])+
 choice('x','X axis')+choice('y','Y axis')+choice('value','Colour / matrix value')+
-'<details><summary>Encoding &amp; statistics</summary>'+choice('group','Series / cluster')+choice('size','Dot area (e.g. TE copies)')+choice('pcol','Raw P value')+
+'<details><summary>Filter observations</summary>'+choice('filtercol','Filter column')+choice('filterval','Retain value')+'</details><details><summary>Encoding &amp; statistics</summary>'+choice('group','Series / cluster')+choice('size','Dot area (e.g. TE copies)')+choice('pcol','Raw P value')+
 control('adjust','Adjustment family: table',['Benjamini–Hochberg','Benjamini–Yekutieli','Holm','Bonferroni','Unadjusted'])+
 control('norm','Measurement transform',['Original','log1p','log2(1+x)','Z-score across table','CPM from library size'])+choice('denom','Whole-library denominator')+'</details>'+
 '<details open><summary>Appearance</summary>'+control('palette','Colour map',['Viridis','Cividis','Magma','Blues','RdBu'])+
 inp('title','Figure title','')+control('font','Typeface',['Arial','Georgia','Times New Roman','Courier New'])+
-'<div class="pair">'+inp('fontsize','Text (pt)',13,'number','min="8" max="40"')+inp('dotsize','Marker (px)',9,'number','min="2" max="80"')+'</div>'+
+'<div class="pair">'+inp('fontsize','Text (px)',13,'number','min="8" max="40"')+inp('dotsize','Marker (px)',9,'number','min="2" max="80"')+'</div>'+
 control('shape','Marker shape',['circle','square','diamond','triangle-up','cross'])+
 '<div class="pair">'+inp('width','Export width',1050,'number','min="320" max="3600"')+inp('height','Height (px)',520,'number','min="260" max="2400"')+'</div>'+
 control('scale','PNG resolution',['1×','2×','3×','4×'])+'</details>';
@@ -43,12 +44,12 @@ function adjustP(values,method){
  for(let j=m-1;j>=0;j--){let [p,i]=a[j];out[i]=method==='Unadjusted'?p:method==='Bonferroni'?Math.min(1,p*m):(last=Math.min(last,p*m*harmonic/(j+1),1))}}
  return out
 }
-function opts(){return Object.fromEntries(['kind','x','y','value','group','size','pcol','adjust','norm','denom','palette','title','font','fontsize','dotsize','shape','width','height','scale'].map(k=>[k,$(k).value]))}
+function opts(){return Object.fromEntries(['kind','x','y','value','group','size','pcol','adjust','norm','denom','palette','title','font','fontsize','dotsize','shape','width','height','scale','filtercol','filterval'].map(k=>[k,$(k).value]))}
 function install(data,d){
  S.rows=data.rows;S.cols=data.cols;S.txt=data.txt;S.current=d;S.overlay=[];$('overlay').value='';
- option('x',data.cols,d.x);option('y',data.cols,d.y);for(let key of ['value','group','size','pcol','denom'])option(key,['',...data.cols],d[key]||'');
+ option('filtercol',['',...data.cols],'');option('filterval',[''],'');option('x',data.cols,d.x);option('y',data.cols,d.y);for(let key of ['value','group','size','pcol','denom'])option(key,['',...data.cols],d[key]||'');
  $('kind').value=d.kind;$('norm').value=d.key==='hic'?'log1p':'Original';$('title').value=d.title;$('assay-tag').textContent=d.assay+'  /  '+d.species;
- $('provenance').textContent=d.detail;$('source').hidden=!d.source;if(d.source)$('source').href=d.source;
+ $('provenance').textContent=d.detail;$('source').hidden=!d.source;if(d.source){$('source').href=d.source;$('source').textContent=d.assay==='TE annotation'?'Source table & methods ↗':'Archive record ↗'}
  return plot()
 }
 function axis(r,key){return r[key]}
@@ -64,18 +65,20 @@ function clean(s){return String(s??'').replaceAll('&','&amp;').replaceAll('<','&
 function axisValues(rows,key){let a=rows.map(r=>r[key]);return a.every(v=>number(v)!==null)?a.map(Number):a.map(clean)}
 function stars(p){return p===null?'':p<.001?'***':p<.01?'**':p<.05?'*':''}
 async function plot(){
- if(!S.current)return;if(!window.Plotly)throw Error('The plotting library could not load. Check the network and reload.');
+ if(!S.current)return;S.valid=false;if(!window.Plotly)throw Error('The plotting library could not load. Check the network and reload.');
  let s=opts(),rows=S.rows,h=numctl('height',260,2400),fs=numctl('fontsize',8,40),dot=numctl('dotsize',2,80),traces=[],annotations=[];
  let x=axisValues(rows,s.x),y=axisValues(rows,s.y),field=['heatmap','dot'].includes(s.kind)||s.kind==='scatter'&&s.value?s.value:s.y;
  if(['line','bar'].includes(s.kind)&&s.value&&s.value!==s.y)field=s.y;
  if(!field&&s.kind!=='scatter')throw Error('Select a numeric measurement.');
  let z=transform(rows,field||s.y,s),q=s.pcol?adjustP(rows.map(r=>{let v=number(r[s.pcol]);if(r[s.pcol]&&v===null)throw Error('Raw P values must be numeric or blank.');return v}),s.adjust):rows.map(()=>null);
- const baseUnit=S.current.key==='imported'?field:S.current.unit||field;const units=s.norm==='Original'?baseUnit:s.norm+' · '+baseUnit;
+ let keep=rows.map((r,i)=>i).filter(i=>!s.filtercol||!s.filterval||rows[i][s.filtercol]===s.filterval);
+ rows=keep.map(i=>rows[i]);x=keep.map(i=>x[i]);y=keep.map(i=>y[i]);z=keep.map(i=>z[i]);q=keep.map(i=>q[i]);
+ const baseUnit=unitsByColumn[field]||(S.current.key==='imported'||field!==(S.current.value||S.current.y)?field:S.current.unit||field);const units=s.norm==='Original'?baseUnit:s.norm+' · '+baseUnit;
  const colorbar={title:{text:clean(units),side:'right'},thickness:13,len:.83};
  if(!z.some(n=>n!==null)&&s.kind!=='scatter')throw Error('Select a numeric measurement.');
  const groups=s.group?[...new Set(rows.map(r=>r[s.group]))]:[''];
  const colorFrom=s.value&&(!s.group||s.kind==='dot');
- const plotY=['line','bar'].includes(s.kind)?z:y;
+ const plotY=['line','bar'].includes(s.kind)||s.kind==='scatter'&&!s.value&&s.norm!=='Original'?z:y;
  if(s.kind==='heatmap'){
   if(!s.value)throw Error('Select a quantitative matrix value.');
   let xs=[...new Set(x)],ys=[...new Set(y)];if(xs.every(v=>typeof v==='number'))xs.sort((a,b)=>a-b);if(ys.every(v=>typeof v==='number'))ys.sort((a,b)=>a-b);
@@ -102,7 +105,7 @@ async function plot(){
  if(S.overlay?.length){if(s.kind!=='line'||s.norm!=='Original')throw Error('Aligned overlays use a line plot in original units.');let total=S.overlay.length+1, band=1/total;
  layout.yaxis.domain=[1-band+.04,1];
  S.overlay.forEach((o,j)=>{if(o.x!==s.x)throw Error('Clear overlays before changing the coordinate axis.');let n=j+2;layout['yaxis'+n]={...axisBase,domain:[Math.max(0,1-n*band+.035),1-(n-1)*band-.035],title:{text:clean(o.unit)}};traces.push({type:'scatter',mode:'lines',x:o.rows.map(r=>Number(r[s.x])),y:o.rows.map(r=>number(r[o.field])),yaxis:'y'+n,name:clean(o.name),line:{color:inks[n]}})})}
- S.valid=false;await Plotly.react('plot',traces,layout,{responsive:true,displaylogo:false,modeBarButtonsToRemove:['toImage','sendDataToCloud']});S.q=q;S.z=z;S.valid=true
+ S.valid=false;await Plotly.react('plot',traces,layout,{responsive:true,displaylogo:false,modeBarButtonsToRemove:['toImage','sendDataToCloud']});S.q=q;S.z=z;S.shown=rows;S.valid=true
 }
 function refresh(){S.valid=false;plot().catch(note)}
 async function selectExample(key){let d=S.examples.find(e=>e.key===key);if(!d)return;S.valid=false;let n=++S.seq,data=parse(await (await get(key+'.tsv')).text());if(n===S.seq)await install(data,d)}
@@ -118,9 +121,9 @@ $('export').onclick=async()=>{try{if(!S.valid)throw Error('Resolve the figure se
  else await Plotly.downloadImage('plot',{format:f.toLowerCase(),filename:name,...opt,scale:f==='PNG'?parseInt($('scale').value):1})
  }catch(e){note(e)}};
 $('getdata').onclick=()=>download(new Blob([S.txt],{type:'text/plain;charset=utf-8'}),S.current.key+(S.txt.split('\n')[0].includes('\t')?'.tsv':'.csv'));
-$('getvalues').onclick=()=>{if(!S.valid)return message('Resolve the settings before exporting.');const csvField=v=>'"'+String(v??'').replaceAll('"','""')+'"';let tab=[S.cols.concat(['plot_measurement','adjusted_p','stars']),...S.rows.map((r,i)=>S.cols.map(c=>r[c]).concat([S.z[i],S.q[i],stars(S.q[i])]))];download(new Blob([tab.map(r=>r.map(csvField).join(',')).join('\n')],{type:'text/csv'}),filename()+'-values.csv')};
+$('getvalues').onclick=()=>{if(!S.valid)return message('Resolve the settings before exporting.');const csvField=v=>'"'+String(v??'').replaceAll('"','""')+'"';let tab=[S.cols.concat(['plot_measurement','adjusted_p','stars']),...S.shown.map((r,i)=>S.cols.map(c=>r[c]).concat([S.z[i],S.q[i],stars(S.q[i])]))];download(new Blob([tab.map(r=>r.map(csvField).join(',')).join('\n')],{type:'text/csv'}),filename()+'-values.csv')};
 $('getsettings').onclick=()=>download(new Blob([JSON.stringify({dataset:S.current,parameters:opts(),overlay:(S.overlay||[]).map(({name,unit,x,field})=>({name,unit,x,field})),multipleTestingFamily:'all nonmissing raw P values in loaded table',exportFormat:$('format').value},null,2)],{type:'application/json'}),filename()+'.json');
-$('control-body').addEventListener('change',refresh);$('dataset').onchange=()=>selectExample($('dataset').value).catch(note);
+$('control-body').addEventListener('change',e=>{if(e.target.id==='filtercol'){let key=e.target.value;let vals=key?[...new Set(S.rows.map(r=>r[key]))]:[];if(vals.length>3000){option('filterval',[''],'');message('Choose a filter column with up to 3,000 distinct values.')}else option('filterval',['',...vals.filter(Boolean)],'')}refresh()});$('dataset').onchange=()=>selectExample($('dataset').value).catch(note);
 $('import').onchange=async e=>{try{let f=e.target.files[0];if(!f)return;if(f.size>20e6)throw Error('Use a table under 20 MB or prepare a subset in Processing.');let d=parse(await f.text());if(d.rows.length>75000)throw Error('The interactive preview supports up to 75,000 rows.');let a={key:'imported',assay:S.assay,title:f.name,kind:'scatter',x:d.cols[0],y:d.cols[1],unit:d.cols[1],species:'Imported table',detail:'User-supplied measurements · '+d.rows.length.toLocaleString()+' rows. Source units follow the selected columns.'};$('dataset').append(new Option(f.name,'imported',true,true));++S.seq;await install(d,a)}catch(er){note(er)}e.target.value=''};
 $('overlay').onchange=async e=>{try{let files=Array.from(e.target.files);if(!files.length)return;if((S.overlay||[]).length+files.length>3)throw Error('Select up to three comparison tracks.');let pending=[];for(let f of files){if(f.size>8e6)throw Error('Use a regional overlay under 8 MB.');
  let s=opts();if(s.kind!=='line'||s.norm!=='Original')throw Error('Choose a line plot in original units before adding a track.');let d=parse(await f.text());let need=[s.x,'signal','unit','coordinate_system'];if(!need.every(v=>d.cols.includes(v)))throw Error('Overlay columns required: '+need.join(', ')+'. Use the same assembly and X-coordinate units.');
@@ -151,7 +154,7 @@ async function init(){
  for(let id of ['query','cat-assay','species','avail'])$(id).addEventListener('input',catalog);
  $('inventory').append(el('p',S.inventory.entries.toLocaleString()+' file and symlink entries inspected on '+S.inventory.date+'. Counts below are nonempty regular files by suffix or known result layout. Multiple files can represent the same library, including earlier processing attempts.'));
  for(let [k,n] of Object.entries(S.inventory.files)){let a=el('span',k+' · '+n.toLocaleString());a.className='chip';$('inventory').append(a)}
- assays.forEach((a,i)=>{let b=el('button'),c=el('i');c.style.background=inks[i];b.append(c,document.createTextNode(a));b.onclick=()=>assay(a).catch(note);$('assays').append(b)});
+ [...assays,'TE annotation'].forEach((a,i)=>{let b=el('button'),c=el('i');c.style.background=inks[i]||'#7b6f3a';b.append(c,document.createTextNode(a));b.onclick=()=>assay(a).catch(note);$('assays').append(b)});
  catalog();route();await assay('Hi-C')
 }
 init().catch(note);
