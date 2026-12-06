@@ -1,0 +1,13 @@
+streamlit==1.51.0
+anndata==0.11.4
+cooler==0.10.4
+pyBigWig==0.3.24
+pandas==2.2.3
+numpy==1.26.4
+scipy==1.13.1
+scikit-learn==1.5.2
+umap-learn==0.5.7
+statsmodels==0.14.4
+tables==3.10.2
+numba==0.60.0
+llvmlite==0.43.0

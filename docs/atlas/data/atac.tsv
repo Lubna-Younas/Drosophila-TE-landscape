@@ -1,0 +1,37 @@
+cycle	arm	open_peaks
+NC11	chr2L	528
+NC11	chr2R	600
+NC11	chr3L	637
+NC11	chr3R	777
+NC11	chrX	472
+NC11	chr4	70
+NC11 mitosis	chr2L	361
+NC11 mitosis	chr2R	369
+NC11 mitosis	chr3L	401
+NC11 mitosis	chr3R	488
+NC11 mitosis	chrX	306
+NC11 mitosis	chr4	35
+NC12	chr2L	968
+NC12	chr2R	1249
+NC12	chr3L	1275
+NC12	chr3R	1667
+NC12	chrX	1198
+NC12	chr4	130
+NC12 mitosis	chr2L	832
+NC12 mitosis	chr2R	997
+NC12 mitosis	chr3L	1044
+NC12 mitosis	chr3R	1336
+NC12 mitosis	chrX	920
+NC12 mitosis	chr4	93
+NC13	chr2L	1471
+NC13	chr2R	1871
+NC13	chr3L	1991
+NC13	chr3R	2409
+NC13	chrX	1850
+NC13	chr4	232
+NC13 mitosis	chr2L	1198
+NC13 mitosis	chr2R	1507
+NC13 mitosis	chr3L	1553
+NC13 mitosis	chr3R	1842
+NC13 mitosis	chrX	1370
+NC13 mitosis	chr4	160

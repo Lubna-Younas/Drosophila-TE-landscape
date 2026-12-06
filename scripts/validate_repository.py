@@ -3,6 +3,7 @@
 import ast
 import collections
 import csv
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -127,7 +128,11 @@ def check_files(files, figure_artifacts):
                 assert raw.startswith(b'\x89PNG\r\n\x1a\n')
             counts['verified_figure_binary']+=1
             continue
-        text = path.read_text(encoding='utf-8')
+        if rel in {'docs/atlas/data/public_runs.tsv.gz', 'docs/atlas/data/public_samples.tsv.gz'}:
+            with gzip.open(path, 'rt', encoding='utf-8') as stream:
+                text = stream.read()
+        else:
+            text = path.read_text(encoding='utf-8')
         # The patterns themselves are not private values.
         if path != Path(__file__).resolve():
             for pattern in sensitive:

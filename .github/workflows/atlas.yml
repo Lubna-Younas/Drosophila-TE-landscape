@@ -1,0 +1,21 @@
+name: Atlas data and processing checks
+on:
+  push:
+    paths: ['docs/atlas/**', 'docs/index.html', 'atlas_compute/**', '.devcontainer/**', '.github/workflows/atlas.yml']
+  pull_request:
+    paths: ['docs/atlas/**', 'docs/index.html', 'atlas_compute/**', '.devcontainer/**', '.github/workflows/atlas.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: atlas_compute/requirements.txt
+      - run: python -m pip install -r atlas_compute/requirements.txt
+      - run: python atlas_compute/check.py
+      - run: node --check docs/atlas/studio.js

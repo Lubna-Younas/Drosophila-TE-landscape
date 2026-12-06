@@ -1,5 +1,8 @@
 # Drosophila TE landscape
 
+**[Open the Drosophila TE Atlas](https://lubna-younas.github.io/Drosophila-TE-landscape/)** to browse the multiomics catalogue, process genomic tables and export publication figures. [Processing guide](atlas_compute/README.md).
+
+
 HPC workflow record for **Spatiotemporal regulation of transposable elements across Drosophila species**.
 
 This repository contains the STAR RNA-seq mapping and Telescope TE-expression code used for **Drosophila species**. 
